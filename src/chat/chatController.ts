@@ -7,12 +7,21 @@ const messageSchema = z.object({
   content: z.string().min(1, 'Message content cannot be empty'),
 });
 
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number.parseInt(value ?? '', 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const defaultMaxOutputTokens = parsePositiveInt(process.env.MAX_OUTPUT_TOKENS_DEFAULT, 1024);
+const maxOutputTokensCap = parsePositiveInt(process.env.MAX_OUTPUT_TOKENS_CAP, 2048);
+
 const chatRequestSchema = z.object({
   messages: z
     .array(messageSchema)
     .min(1, 'At least one message is required')
     .max(100, 'Too many messages (max 100)'),
   stream: z.boolean().optional().default(false),
+  max_tokens: z.number().int().positive().max(32768).optional(),
 });
 
 interface LlmUsage {
@@ -52,7 +61,8 @@ export async function chat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { messages, stream } = validation.data;
+  const { messages, stream, max_tokens } = validation.data;
+  const maxTokens = Math.min(max_tokens ?? defaultMaxOutputTokens, maxOutputTokensCap);
   const apiKeyId: number | undefined = res.locals.apiKeyId;
 
   const fetchUrl = process.env.FETCH_URL || 'http://vllm:8000/v1/chat/completions';
@@ -75,6 +85,7 @@ export async function chat(req: Request, res: Response): Promise<void> {
         model,
         messages,
         stream,
+        max_tokens: maxTokens,
         keep_alive: -1,
         // Request usage info in the final streaming chunk
         ...(stream ? { stream_options: { include_usage: true } } : {}),
