@@ -14,6 +14,7 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
 
 const defaultMaxOutputTokens = parsePositiveInt(process.env.MAX_OUTPUT_TOKENS_DEFAULT, 1024);
 const maxOutputTokensCap = parsePositiveInt(process.env.MAX_OUTPUT_TOKENS_CAP, 2048);
+const defaultEnableThinking = process.env.ENABLE_THINKING === 'true';
 
 const chatRequestSchema = z.object({
   messages: z
@@ -22,6 +23,8 @@ const chatRequestSchema = z.object({
     .max(100, 'Too many messages (max 100)'),
   stream: z.boolean().optional().default(false),
   max_tokens: z.number().int().positive().max(32768).optional(),
+  enable_thinking: z.boolean().optional(),
+  reasoning_level: z.enum(['none', 'low', 'medium', 'high']).optional(),
 });
 
 interface LlmUsage {
@@ -61,8 +64,11 @@ export async function chat(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { messages, stream, max_tokens } = validation.data;
+  const { messages, stream, max_tokens, enable_thinking, reasoning_level } = validation.data;
   const maxTokens = Math.min(max_tokens ?? defaultMaxOutputTokens, maxOutputTokensCap);
+  const enableThinking =
+    enable_thinking ??
+    (reasoning_level ? reasoning_level !== 'none' : defaultEnableThinking);
   const apiKeyId: number | undefined = res.locals.apiKeyId;
 
   const fetchUrl = process.env.FETCH_URL || 'http://vllm:8000/v1/chat/completions';
@@ -86,6 +92,7 @@ export async function chat(req: Request, res: Response): Promise<void> {
         messages,
         stream,
         max_tokens: maxTokens,
+        chat_template_kwargs: { enable_thinking: enableThinking },
         keep_alive: -1,
         // Request usage info in the final streaming chunk
         ...(stream ? { stream_options: { include_usage: true } } : {}),
